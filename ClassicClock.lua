@@ -505,7 +505,7 @@ bootstrap:SetScript("OnEvent", function()
 
 	-- Globe replaces the portrait slot (LootFrame portrait is TOPLEFT 10,-8, 58x58)
 	local globe = tm:CreateTexture(nil, "OVERLAY");
-	globe:SetTexture("Interface\\AddOns\\ClassicClock\\Textures\\GlobeIcon");
+	globe:SetTexture("Interface\\AddOns\\ClassicClock\\Textures\\globeicon");
 	globe:SetWidth(58); globe:SetHeight(58);
 	globe:SetPoint("TOPLEFT", tm, "TOPLEFT", 10, -8);
 
@@ -709,7 +709,7 @@ bootstrap:SetScript("OnEvent", function()
 	clockBtn:SetFrameLevel(clockBtn:GetFrameLevel() + 2);
 
 	local clockBg = clockBtn:CreateTexture(nil, "BORDER");
-	clockBg:SetTexture("Interface\\AddOns\\ClassicClock\\Textures\\ClockBackground");
+	clockBg:SetTexture("Interface\\AddOns\\ClassicClock\\Textures\\clockbackground");
 	clockBg:SetAllPoints(clockBtn);
 	clockBg:SetTexCoord(0.015625, 0.8125, 0.015625, 0.390625);
 
@@ -717,7 +717,7 @@ bootstrap:SetScript("OnEvent", function()
 	clockTicker:SetPoint("CENTER", clockBtn, "CENTER", 1, 0);
 
 	alarmFiredTex = clockBtn:CreateTexture(nil, "ARTWORK");
-	alarmFiredTex:SetTexture("Interface\\AddOns\\ClassicClock\\Textures\\ClockBackground");
+	alarmFiredTex:SetTexture("Interface\\AddOns\\ClassicClock\\Textures\\clockbackground");
 	alarmFiredTex:SetAllPoints(clockBtn);
 	alarmFiredTex:SetTexCoord(0.015625, 0.8125, 0.51625, 0.890625);
 	alarmFiredTex:SetBlendMode("ADD");

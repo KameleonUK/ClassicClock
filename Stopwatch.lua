@@ -82,14 +82,14 @@ sw:Hide();
 
 -- Background textures (left body + right endcap, matching original TexCoords)
 local bgLeft = sw:CreateTexture("StopwatchFrameBackgroundLeft", "BACKGROUND");
-bgLeft:SetTexture("Interface\\AddOns\\ClassicClock\\Textures\\TimerBackground");
+bgLeft:SetTexture("Interface\\AddOns\\ClassicClock\\Textures\\timerbackground");
 bgLeft:SetWidth(122);
 bgLeft:SetHeight(29);
 bgLeft:SetPoint("BOTTOMLEFT", sw, "BOTTOMLEFT", 0, 0);
 bgLeft:SetTexCoord(0.046875, 1.0, 0, 0.453125);
 
 local bgRight = sw:CreateTexture(nil, "BACKGROUND");
-bgRight:SetTexture("Interface\\AddOns\\ClassicClock\\Textures\\TimerBackground");
+bgRight:SetTexture("Interface\\AddOns\\ClassicClock\\Textures\\timerbackground");
 bgRight:SetWidth(10);
 bgRight:SetHeight(29);
 bgRight:SetPoint("LEFT", bgLeft, "RIGHT", 0, 0);
@@ -190,7 +190,7 @@ local resetBtn = CreateFrame("Button", "StopwatchResetButton", sw);
 resetBtn:SetWidth(24);
 resetBtn:SetHeight(24);
 resetBtn:SetPoint("BOTTOMRIGHT", sw, "BOTTOMRIGHT", -2, 3);
-resetBtn:SetNormalTexture("Interface\\AddOns\\ClassicClock\\Textures\\ResetButton");
+resetBtn:SetNormalTexture("Interface\\AddOns\\ClassicClock\\Textures\\resetbutton");
 resetBtn:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight");
 resetBtn:GetHighlightTexture():SetBlendMode("ADD");
 resetBtn:SetScript("OnClick", function()
@@ -371,7 +371,7 @@ function Stopwatch_Play()
 	playBtn.playing = true;
 	lastTick = GetTime();
 	tickerHandle = C_Timer.NewTicker(TICK_INTERVAL, OnTick);
-	playBtn:SetNormalTexture("Interface\\AddOns\\ClassicClock\\Textures\\PauseButton");
+	playBtn:SetNormalTexture("Interface\\AddOns\\ClassicClock\\Textures\\pausebutton");
 end
 
 function Stopwatch_Pause()
