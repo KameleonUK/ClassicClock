@@ -7,11 +7,14 @@
 --             OnMouseDown(button), OnMouseUp(button), OnShow/OnHide/OnLoad().
 -- All handlers below reference the frame via the closed-over upvalue instead.
 
+-- ClassicAPI too old (see classicapi_check.lua): build nothing, not even /sw.
+if CLASSICCLOCK_CLASSICAPI_MISSING then return end
+
 -------------------------------------------------------------------------------
 -- Constants
 -------------------------------------------------------------------------------
 
-MAX_TIMER_SEC = 99*3600 + 59*60 + 59;   -- 99:59:59
+local MAX_TIMER_SEC = 99*3600 + 59*60 + 59;   -- 99:59:59
 
 local TAB_FADE_IN_SPEED  = 1 / 0.3;     -- alpha units per second
 local TAB_FADE_OUT_SPEED = 1 / 0.3;
@@ -20,9 +23,43 @@ local TAB_FADE_OUT_SPEED = 1 / 0.3;
 -- Slash commands
 -------------------------------------------------------------------------------
 
+-- /sw              toggle the window
+-- /sw play|pause   start or pause
+-- /sw reset        stop and zero (also "clear", "stop")
+-- /sw [[h:]m:]s    count down, e.g. /sw 30, /sw 5:00, /sw 1:30:00
+local function Stopwatch_Usage()
+	DEFAULT_CHAT_FRAME:AddMessage("Stopwatch: /sw [play | pause | reset | [[h:]m:]s]  e.g. /sw 5:00", 1, 1, 0);
+end
+
 SLASH_STOPWATCH1 = "/stopwatch";
 SLASH_STOPWATCH2 = "/sw";
-SlashCmdList["STOPWATCH"] = function() Stopwatch_Toggle(); end;
+SlashCmdList["STOPWATCH"] = function(msg)
+	local text = strlower(gsub(msg or "", "^%s*(.-)%s*$", "%1"));
+	if text == "" then
+		Stopwatch_Toggle();
+	elseif text == "play" then
+		StopwatchFrame:Show();
+		Stopwatch_Play();
+	elseif text == "pause" then
+		Stopwatch_Pause();
+	elseif text == "reset" or text == "clear" or text == "stop" then
+		Stopwatch_Clear();
+	elseif string.find(text, "^%d+$") or string.find(text, "^%d+:%d+$")
+		or string.find(text, "^%d+:%d+:%d+$") then
+		local parts = {};
+		for n in string.gfind(text, "%d+") do tinsert(parts, tonumber(n)); end
+		local count = getn(parts);
+		if count == 3 then
+			Stopwatch_StartCountdown(parts[1], parts[2], parts[3]);
+		elseif count == 2 then
+			Stopwatch_StartCountdown(0, parts[1], parts[2]);
+		else
+			Stopwatch_StartCountdown(0, 0, parts[1]);
+		end
+	else
+		Stopwatch_Usage();
+	end
+end;
 
 -------------------------------------------------------------------------------
 -- Frame construction
@@ -31,7 +68,11 @@ SlashCmdList["STOPWATCH"] = function() Stopwatch_Toggle(); end;
 local sw = CreateFrame("Frame", "StopwatchFrame", UIParent);
 sw:SetWidth(132);
 sw:SetHeight(44);
-sw:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -250, -300);
+local function Stopwatch_SetDefaultPosition()
+	sw:ClearAllPoints();
+	sw:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -250, -300);
+end
+Stopwatch_SetDefaultPosition();
 sw:SetToplevel(true);
 sw:EnableMouse(true);
 sw:SetMovable(true);
@@ -90,7 +131,8 @@ tabRight:SetPoint("BOTTOM", tab,    "BOTTOM", 0, 0);
 tabRight:SetTexCoord(0.859375, 0.96875, 0.28125, 1.0);
 
 local title = tab:CreateFontString(nil, "BACKGROUND", "GameFontNormalSmall");
-title:SetPoint("TOP", tab, "TOP", 0, -3);
+-- zhCN/zhTW fonts sit differently; localization.lua sets the override
+title:SetPoint("TOP", tab, "TOP", 0, STOPWATCH_LOCALE_TITLE_Y or -3);
 title:SetJustifyH("CENTER");
 title:SetText(STOPWATCH_TITLE);
 
@@ -103,6 +145,9 @@ closeBtn:SetScript("OnClick", function()
 	PlaySound("igMainMenuQuit");
 	sw:Hide();
 end);
+-- Pass mouse motion on, so moving onto the button doesn't count as leaving
+-- the stopwatch (which would fade the tab out). ClassicAPI frame method.
+if closeBtn.SetPropagateMouseMotion then closeBtn:SetPropagateMouseMotion(true); end
 
 -------------------------------------------------------------------------------
 -- Ticker sub-frame (HH:MM:SS display)
@@ -111,7 +156,7 @@ end);
 local ticker = CreateFrame("Frame", "StopwatchTicker", sw);
 ticker:SetWidth(100);
 ticker:SetHeight(20);
-ticker:SetPoint("BOTTOMRIGHT", sw, "BOTTOMRIGHT", -49, 3);
+ticker:SetPoint("BOTTOMRIGHT", sw, "BOTTOMRIGHT", -49, STOPWATCH_LOCALE_TICKER_Y or 3);
 ticker:EnableMouse(false);
 ticker.timer   = 0;
 ticker.reverse = false;
@@ -171,6 +216,18 @@ playBtn:SetScript("OnClick", function()
 	end
 end);
 
+-- Tooltips, and motion passed on to the stopwatch frame (see closeBtn).
+local function Stopwatch_SetupButton(btn, tooltipText)
+	if btn.SetPropagateMouseMotion then btn:SetPropagateMouseMotion(true); end
+	btn:SetScript("OnEnter", function()
+		GameTooltip:SetOwner(btn, "ANCHOR_RIGHT");
+		GameTooltip:SetText(tooltipText);
+	end);
+	btn:SetScript("OnLeave", function() GameTooltip:Hide(); end);
+end
+Stopwatch_SetupButton(playBtn,  NEWBIE_TOOLTIP_STOPWATCH_PLAYPAUSEBUTTON);
+Stopwatch_SetupButton(resetBtn, NEWBIE_TOOLTIP_STOPWATCH_RESETBUTTON);
+
 -------------------------------------------------------------------------------
 -- Timer tick (C_Timer driven) -- updates display every 0.05s while playing
 -------------------------------------------------------------------------------
@@ -210,32 +267,22 @@ local function OnTick()
 end
 
 -------------------------------------------------------------------------------
--- Tab hover fade (manual alpha, no UIFrameFade dependency)
+-- Tab hover fade
+-- OnEnter/OnLeave instead of polling MouseIsOver every frame; the buttons
+-- propagate mouse motion, so hovering them keeps the frame "entered".
+-- The fade time scales with the distance left, so a reversed fade
+-- keeps the same speed.
 -------------------------------------------------------------------------------
 
-local tabAlpha   = 0;
-local tabFadeDir = 0;   -- +1 fade in, -1 fade out, 0 idle
+sw:SetScript("OnEnter", function()
+	local a = tab:GetAlpha();
+	UIFrameFadeIn(tab, (1 - a) / TAB_FADE_IN_SPEED, a, 1);
+end);
 
-local function FadeOnUpdate()
-	local over = MouseIsOver(sw);
-	if over and tabFadeDir ~= 1 then
-		tabFadeDir = 1;
-	elseif not over and tabFadeDir ~= -1 then
-		tabFadeDir = -1;
-	end
-
-	if tabFadeDir == 1 then
-		tabAlpha = tabAlpha + arg1 * TAB_FADE_IN_SPEED;
-		if tabAlpha >= 1 then tabAlpha = 1; tabFadeDir = 0; end
-		tab:SetAlpha(tabAlpha);
-	elseif tabFadeDir == -1 then
-		tabAlpha = tabAlpha - arg1 * TAB_FADE_OUT_SPEED;
-		if tabAlpha <= 0 then tabAlpha = 0; tabFadeDir = 0; end
-		tab:SetAlpha(tabAlpha);
-	end
-end
-
-sw:SetScript("OnUpdate", FadeOnUpdate);
+sw:SetScript("OnLeave", function()
+	local a = tab:GetAlpha();
+	UIFrameFadeOut(tab, a / TAB_FADE_OUT_SPEED, a, 0);
+end);
 
 -------------------------------------------------------------------------------
 -- Drag
@@ -261,16 +308,16 @@ sw:SetScript("OnShow", function()
 end);
 
 sw:SetScript("OnHide", function()
+	UIFrameFadeRemoveFrame(tab);
 	tab:SetAlpha(0);
-	tabAlpha   = 0;
-	tabFadeDir = 0;
 	if ClassicClockStopwatchCheck then
 		ClassicClockStopwatchCheck:SetChecked(false);
 	end
 end);
 
 -------------------------------------------------------------------------------
--- Position persistence via SavedVariables (no SetUserPlaced needed)
+-- Position persistence via SavedVariablesPerCharacter (ClassicClockStopWatchOptions,
+-- the name the TOC declares; earlier versions wrote a global the client never saved)
 -------------------------------------------------------------------------------
 
 sw:RegisterEvent("VARIABLES_LOADED");
@@ -278,22 +325,22 @@ sw:RegisterEvent("PLAYER_LOGOUT");
 
 sw:SetScript("OnEvent", function()
 	if event == "VARIABLES_LOADED" then
-		if not BlizzardStopwatchOptions then
-			BlizzardStopwatchOptions = {};
+		if not ClassicClockStopWatchOptions then
+			ClassicClockStopWatchOptions = {};
 		end
-		if BlizzardStopwatchOptions.x and BlizzardStopwatchOptions.y then
+		if ClassicClockStopWatchOptions.x and ClassicClockStopWatchOptions.y then
 			sw:ClearAllPoints();
 			sw:SetPoint("CENTER", UIParent, "BOTTOMLEFT",
-				BlizzardStopwatchOptions.x, BlizzardStopwatchOptions.y);
+				ClassicClockStopWatchOptions.x, ClassicClockStopWatchOptions.y);
 		end
 	elseif event == "PLAYER_LOGOUT" then
-		if not BlizzardStopwatchOptions then
-			BlizzardStopwatchOptions = {};
+		if not ClassicClockStopWatchOptions then
+			ClassicClockStopWatchOptions = {};
 		end
 		local cx, cy = sw:GetCenter();
 		if cx then
-			BlizzardStopwatchOptions.x = cx;
-			BlizzardStopwatchOptions.y = cy;
+			ClassicClockStopWatchOptions.x = cx;
+			ClassicClockStopWatchOptions.y = cy;
 		end
 	end
 end);
@@ -301,6 +348,15 @@ end);
 -------------------------------------------------------------------------------
 -- Public API (mirrors the original global functions)
 -------------------------------------------------------------------------------
+
+-- AddOn Options "Reset stopwatch position" button
+function Stopwatch_ResetPosition()
+	if ClassicClockStopWatchOptions then
+		ClassicClockStopWatchOptions.x = nil;
+		ClassicClockStopWatchOptions.y = nil;
+	end
+	Stopwatch_SetDefaultPosition();
+end
 
 function Stopwatch_Toggle()
 	if sw:IsShown() then
@@ -341,7 +397,10 @@ end
 
 function Stopwatch_FinishCountdown()
 	Stopwatch_Clear();
-	PlaySoundFile("Interface\\AddOns\\ClassicClock\\Sounds\\alarmclockwarning3.ogg");
+	-- Channel from the "alarm on Master" option (ClassicClock.lua); Master is
+	-- heard even with sound effects muted.
+	PlaySoundFile("Interface\\AddOns\\ClassicClock\\Sounds\\alarmclockwarning3.ogg",
+		ClassicClock_SoundChannel and ClassicClock_SoundChannel() or "Master");
 end
 
 function Stopwatch_StartCountdown(hour, minute, second)

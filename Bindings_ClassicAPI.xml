@@ -1,0 +1,18 @@
+<Bindings>
+	<!-- Flavour file: ClassicAPI loads it; a client without the DLL ignores it, so the stub TOC gets no
+	     bindings that call missing functions. The guards cover a too-old DLL (addon disabled). -->
+	<Binding name="CLASSICCLOCK_TOGGLE" header="CLASSICCLOCK">
+		if ClassicClock_Toggle then ClassicClock_Toggle(); end
+	</Binding>
+	<Binding name="CLASSICCLOCK_STOPWATCH">
+		if Stopwatch_Toggle then Stopwatch_Toggle(); end
+	</Binding>
+	<Binding name="CLASSICCLOCK_STOPWATCH_PLAY">
+		if Stopwatch_IsPlaying then
+			if Stopwatch_IsPlaying() then Stopwatch_Pause(); else StopwatchFrame:Show(); Stopwatch_Play(); end
+		end
+	</Binding>
+	<Binding name="CLASSICCLOCK_STOPWATCH_RESET">
+		if Stopwatch_Clear then Stopwatch_Clear(); end
+	</Binding>
+</Bindings>

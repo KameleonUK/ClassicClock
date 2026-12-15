@@ -4,9 +4,10 @@
 -- base UI templates (UIDropDownMenuTemplate, InputBoxTemplate, etc.)
 -- and parent frames (MinimapBackdrop) are guaranteed to exist.
 
-BlizzardStopwatchOptions     = BlizzardStopwatchOptions or nil;
+-- ClassicAPI too old (see classicapi_check.lua): define nothing, not even /alarm.
+if CLASSICCLOCK_CLASSICAPI_MISSING then return end
 
-local floor                  = floor;
+local floor                 = floor;
 local min                    = min;
 local max                    = max;
 local tonumber               = tonumber;
@@ -29,6 +30,9 @@ local Settings               = {
 	alarmAM      = true,
 	alarmMessage = "",
 	alarmEnabled = false,
+	showClockButton = true,
+	alarmMaster     = true,
+	tooltipExtras   = true,
 };
 
 local SAVED_VARS_DEFAULTS    = {
@@ -37,7 +41,17 @@ local SAVED_VARS_DEFAULTS    = {
 	alarmTime    = 12 * 60,
 	alarmMessage = "",
 	alarmEnabled = false,
+	showClockButton = true,   -- minimap clock button
+	alarmMaster     = true,   -- alarm and countdown sounds on the Master channel
+	tooltipExtras   = true,   -- realm date and daily reset in the clock tooltip
 };
+
+-- Sound channel for the alarm, warning and countdown-finished sounds (also used by
+-- Stopwatch.lua). "Master" lets them be heard with sound effects muted.
+function ClassicClock_SoundChannel()
+	if Settings.alarmMaster then return "Master"; end
+	return "SFX";
+end
 
 -------------------------------------------------------------------------------
 -- Slash command  (defined early so /alarm works even if UI build fails)
@@ -48,9 +62,11 @@ SlashCmdList["ALARM"]        = function() ClassicClock_Toggle(); end;
 
 -------------------------------------------------------------------------------
 -- GameTime helpers
+-- Local on purpose: the stock FrameXML has its own global GameTime_GetTime()
+-- that other addons (e.g. DPSMate) call, and must not be replaced by ours.
 -------------------------------------------------------------------------------
 
-function GameTime_ComputeMinutes(hour, minute, militaryTime, isAM)
+local function GameTime_ComputeMinutes(hour, minute, militaryTime, isAM)
 	local h = hour;
 	if not militaryTime then
 		if isAM then
@@ -62,7 +78,7 @@ function GameTime_ComputeMinutes(hour, minute, militaryTime, isAM)
 	return h * 60 + minute;
 end
 
-function GameTime_ComputeStandardTime(militaryHour)
+local function GameTime_ComputeStandardTime(militaryHour)
 	if militaryHour == 0 then
 		return 12, true;
 	elseif militaryHour < 12 then
@@ -74,7 +90,7 @@ function GameTime_ComputeStandardTime(militaryHour)
 	end
 end
 
-function GameTime_ComputeMilitaryTime(hour, isAM)
+local function GameTime_ComputeMilitaryTime(hour, isAM)
 	if isAM then
 		if hour == 12 then return 0; end
 		return hour;
@@ -84,7 +100,7 @@ function GameTime_ComputeMilitaryTime(hour, isAM)
 	end
 end
 
-function GameTime_GetTime(useLocalTime)
+local function GameTime_GetTime(useLocalTime)
 	local hour, minute;
 	if useLocalTime then
 		hour   = tonumber(date("%H"));
@@ -108,7 +124,7 @@ function GameTime_GetTime(useLocalTime)
 	end
 end
 
-function GameTime_UpdateTooltip()
+local function GameTime_UpdateTooltip()
 	local gh, gm = GetGameTime();
 	local lh     = tonumber(date("%H"));
 	local lm     = tonumber(date("%M"));
@@ -126,6 +142,21 @@ function GameTime_UpdateTooltip()
 	if Settings.localTime then
 		GameTooltip:AddDoubleLine(GAMETIME_TOOLTIP_LOCAL_TIME, Fmt(lh, lm));
 	end
+	if Settings.tooltipExtras then
+		-- ClassicAPI C_DateAndTime: realm wall-clock date, and seconds to the daily
+		-- reset (midnight UTC; a realm may shift it). Both return nothing before login.
+		local d = C_DateAndTime.GetCurrentCalendarTime();
+		if d and d.year then
+			GameTooltip:AddDoubleLine(GAMETIME_TOOLTIP_REALM_DATE, format("%s %d %s %d",
+				CLASSICCLOCK_WEEKDAYS[d.weekday] or "", d.monthDay,
+				CLASSICCLOCK_MONTHS[d.month] or "", d.year));
+		end
+		local secs = C_DateAndTime.GetSecondsUntilDailyReset();
+		if secs then
+			GameTooltip:AddDoubleLine(GAMETIME_TOOLTIP_DAILY_RESET,
+				format(CLASSICCLOCK_RESET_FORMAT, floor(secs / 3600), floor(math.mod(secs, 3600) / 60)));
+		end
+	end
 end
 
 -------------------------------------------------------------------------------
@@ -140,6 +171,11 @@ local function _GetCurrentMinutes()
 		h, m = GetGameTime();
 	end
 	return m + h * 60;
+end
+
+local function _GetAlarmMinutes()
+	return GameTime_ComputeMinutes(Settings.alarmHour, Settings.alarmMinute,
+		Settings.militaryTime, Settings.alarmAM);
 end
 
 local function _Setting_Set(field, value)
@@ -162,6 +198,39 @@ local swCheck;
 local hourDropdown, minuteDropdown, ampmDropdown;
 local alarmMsgEdit, alarmEnabledBtn, militaryCheck, localTimeCheck;
 local clockBtn, clockTicker, alarmFiredTex;
+
+-------------------------------------------------------------------------------
+-- Setting appliers shared by the clock panel and the AddOn Options page
+-------------------------------------------------------------------------------
+
+local function _SetLocalTime(value)
+	_Setting_Set("localTime", value and true or false);
+	ClassicClock_StartCheckingAlarm();
+	local newText = GameTime_GetTime(Settings.localTime);
+	if tmTicker then tmTicker:SetText(newText); end
+	if clockTicker then clockTicker:SetText(newText); end
+	if localTimeCheck then localTimeCheck:SetChecked(Settings.localTime); end
+end
+
+local function _SetMilitaryTime(value)
+	if (value and true or false) ~= Settings.militaryTime then
+		ClassicClock_ToggleTimeFormat();
+	end
+	if militaryCheck then militaryCheck:SetChecked(Settings.militaryTime); end
+end
+
+local function _SetShowClockButton(value)
+	_Setting_Set("showClockButton", value and true or false);
+	if not clockBtn then return; end
+	-- A firing alarm keeps the button up; TurnOffAlarm hides it again via prevShown.
+	if clockBtn.alarmFiring then
+		clockBtn.prevShown = Settings.showClockButton;
+	elseif Settings.showClockButton then
+		clockBtn:Show();
+	else
+		clockBtn:Hide();
+	end
+end
 
 -------------------------------------------------------------------------------
 -- Public API  (safe to call after VARIABLES_LOADED)
@@ -241,6 +310,7 @@ function ClassicClock_UpdateAlarmTime()
 			info.func    = function()
 				Settings.alarmAM = true;
 				ClassicClock_StartCheckingAlarm();
+				_Setting_SetTime();
 				UIDropDownMenu_SetSelectedValue(ampmDropdown, true);
 			end;
 			UIDropDownMenu_AddButton(info);
@@ -251,6 +321,7 @@ function ClassicClock_UpdateAlarmTime()
 			info.func    = function()
 				Settings.alarmAM = false;
 				ClassicClock_StartCheckingAlarm();
+				_Setting_SetTime();
 				UIDropDownMenu_SetSelectedValue(ampmDropdown, false);
 			end;
 			UIDropDownMenu_AddButton(info);
@@ -292,7 +363,8 @@ function ClassicClock_CheckAlarm()
 		Settings.militaryTime, Settings.alarmAM);
 	if clockBtn.checkAlarmWarning and currTime == clockBtn.warningTime then
 		clockBtn.checkAlarmWarning = false;
-		PlaySoundFile("Interface\\AddOns\\ClassicClock\\Sounds\\alarmclockwarning1.ogg");
+		-- "Master": an alarm must be heard even with sound effects muted.
+		PlaySoundFile("Interface\\AddOns\\ClassicClock\\Sounds\\alarmclockwarning1.ogg", ClassicClock_SoundChannel());
 	end
 	if currTime == alarmTime then
 		ClassicClock_FireAlarm();
@@ -308,7 +380,7 @@ function ClassicClock_FireAlarm()
 		local warnInfo = ChatTypeInfo["RAID_WARNING"];
 		RaidWarningFrame:AddMessage(Settings.alarmMessage, warnInfo.r, warnInfo.g, warnInfo.b, 1.0);
 	end
-	PlaySoundFile("Interface\\AddOns\\ClassicClock\\Sounds\\alarmclockwarning2.ogg");
+	PlaySoundFile("Interface\\AddOns\\ClassicClock\\Sounds\\alarmclockwarning2.ogg", ClassicClock_SoundChannel());
 	alarmFiredTex:Show();
 	clockBtn.prevShown = clockBtn:IsShown();
 	clockBtn:Show();
@@ -323,6 +395,54 @@ end
 
 function ClassicClock_IsAlarmFiring()
 	return clockBtn and clockBtn.alarmFiring;
+end
+
+-------------------------------------------------------------------------------
+-- AddOn Options page (Game Menu > AddOn Options > Classic Clock)
+-- Built with ClassicAPIOptionsKit. The clock panel keeps its own controls;
+-- both go through the same appliers, so they stay in step.
+-------------------------------------------------------------------------------
+
+local optionsPage;
+
+local function _Option(key, default, apply)
+	return {
+		get   = function() return Settings[key]; end,
+		set   = function(value) apply(value); end,
+		reset = function() apply(default); end,
+	};
+end
+
+local function BuildOptions()
+	local Kit  = ClassicAPIOptionsKit;
+	local page = Kit:NewPage({name = "Classic Clock", subtitle = CLASSICCLOCK_OPT_SUBTITLE});
+
+	page:Header(CLASSICCLOCK_OPT_HEADER_CLOCK);
+	page:Checkbox({label = CLASSICCLOCK_OPT_SHOW_BUTTON, tooltip = CLASSICCLOCK_OPT_SHOW_BUTTON_TIP,
+		searchTags = "minimap",
+		setting = _Option("showClockButton", true, _SetShowClockButton)});
+	page:Checkbox({label = CLASSICCLOCK_24HOURMODE, tooltip = CLASSICCLOCK_OPT_24HOUR_TIP,
+		setting = _Option("militaryTime", false, _SetMilitaryTime)});
+	page:Checkbox({label = CLASSICCLOCK_OPT_LOCALTIME, tooltip = CLASSICCLOCK_OPT_LOCALTIME_TIP,
+		setting = _Option("localTime", false, _SetLocalTime)});
+	page:Checkbox({label = CLASSICCLOCK_OPT_TOOLTIP_EXTRAS, tooltip = CLASSICCLOCK_OPT_TOOLTIP_EXTRAS_TIP,
+		searchTags = "reset date",
+		setting = _Option("tooltipExtras", true, function(v)
+			_Setting_Set("tooltipExtras", v and true or false);
+		end)});
+
+	page:Header(CLASSICCLOCK_OPT_HEADER_SOUND);
+	page:Checkbox({label = CLASSICCLOCK_OPT_MASTER, tooltip = CLASSICCLOCK_OPT_MASTER_TIP,
+		searchTags = "alarm sound volume",
+		setting = _Option("alarmMaster", true, function(v)
+			_Setting_Set("alarmMaster", v and true or false);
+		end)});
+
+	page:Header(STOPWATCH_TITLE);
+	page:Button({label = CLASSICCLOCK_OPT_RESET_SW, onClick = function() Stopwatch_ResetPosition(); end});
+	page:Text(CLASSICCLOCK_OPT_SLASH_HELP);
+
+	optionsPage = page;
 end
 
 -------------------------------------------------------------------------------
@@ -341,6 +461,9 @@ bootstrap:SetScript("OnEvent", function()
 	Settings.localTime    = ClassicClockSavedVars.localTime;
 	Settings.alarmMessage = ClassicClockSavedVars.alarmMessage;
 	Settings.alarmEnabled = ClassicClockSavedVars.alarmEnabled;
+	Settings.showClockButton = ClassicClockSavedVars.showClockButton;
+	Settings.alarmMaster     = ClassicClockSavedVars.alarmMaster;
+	Settings.tooltipExtras   = ClassicClockSavedVars.tooltipExtras;
 
 	local alarmTime       = tonumber(ClassicClockSavedVars.alarmTime) or SAVED_VARS_DEFAULTS.alarmTime;
 	Settings.alarmHour    = floor(alarmTime / 60);
@@ -388,7 +511,8 @@ bootstrap:SetScript("OnEvent", function()
 
 	-- Clock ticker over the globe
 	tmTicker = tm:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge");
-	tmTicker:SetPoint("CENTER", globe, "CENTER", 0, 0);
+	-- zhCN/zhTW fonts sit differently; localization.lua sets the override
+	tmTicker:SetPoint("CENTER", globe, "CENTER", 0, CLOCK_TICKER_Y_OVERRIDE or 0);
 	tmTicker:SetJustifyH("CENTER");
 
 	-- Title to the right of the portrait, matching LootFrame's "ITEMS" label position
@@ -529,11 +653,7 @@ bootstrap:SetScript("OnEvent", function()
 	ltText:SetPoint("RIGHT", localTimeCheck, "LEFT", -4, 0);
 	ltText:SetFontObject(GameFontHighlightSmall);
 	localTimeCheck:SetScript("OnClick", function()
-		_Setting_Set("localTime", not Settings.localTime);
-		ClassicClock_StartCheckingAlarm();
-		local newText = GameTime_GetTime(Settings.localTime);
-		tmTicker:SetText(newText);
-		if clockTicker then clockTicker:SetText(newText); end
+		_SetLocalTime(not Settings.localTime);
 		if localTimeCheck:GetChecked() then
 			PlaySound("igMainMenuOptionCheckBoxOn");
 		else
@@ -567,6 +687,9 @@ bootstrap:SetScript("OnEvent", function()
 			ClassicClockSavedVars.localTime    = Settings.localTime;
 			ClassicClockSavedVars.alarmMessage = Settings.alarmMessage;
 			ClassicClockSavedVars.alarmEnabled = Settings.alarmEnabled;
+			ClassicClockSavedVars.showClockButton = Settings.showClockButton;
+			ClassicClockSavedVars.alarmMaster     = Settings.alarmMaster;
+			ClassicClockSavedVars.tooltipExtras   = Settings.tooltipExtras;
 			ClassicClockSavedVars.alarmTime    = GameTime_ComputeMinutes(
 				Settings.alarmHour, Settings.alarmMinute,
 				Settings.militaryTime, Settings.alarmAM);
@@ -603,11 +726,30 @@ bootstrap:SetScript("OnEvent", function()
 	clockBtn.alarmFiring       = false;
 	clockBtn.checkAlarm        = false;
 	clockBtn.checkAlarmWarning = false;
-	clockBtn.prevShown         = true;
+	clockBtn.prevShown         = Settings.showClockButton;
+
+	-- Fills the tooltip; called on hover (so it isn't blank until the next tick)
+	-- and once a second by the ticker while the cursor stays on the button.
+	local function UpdateClockTooltip()
+		GameTooltip:SetOwner(clockBtn, "ANCHOR_LEFT");
+		if clockBtn.alarmFiring then
+			if gsub(Settings.alarmMessage, "%s", "") ~= "" then
+				GameTooltip:AddLine(Settings.alarmMessage,
+					HIGHLIGHT_FONT_COLOR.r, HIGHLIGHT_FONT_COLOR.g, HIGHLIGHT_FONT_COLOR.b, true);
+				GameTooltip:AddLine(" ");
+			end
+			GameTooltip:AddLine(CLASSICCLOCK_ALARM_TOOLTIP_TURN_OFF);
+		else
+			GameTime_UpdateTooltip();
+			GameTooltip:AddLine(" ");
+			GameTooltip:AddLine(GAMETIME_TOOLTIP_TOGGLE_CLOCK);
+		end
+		GameTooltip:Show();
+	end
 
 	clockBtn:SetScript("OnEnter", function()
-		GameTooltip:SetOwner(clockBtn, "ANCHOR_LEFT");
 		clockBtn.showTooltip = true;
+		UpdateClockTooltip();
 	end);
 	clockBtn:SetScript("OnLeave", function()
 		GameTooltip:Hide();
@@ -617,11 +759,13 @@ bootstrap:SetScript("OnEvent", function()
 		if clockBtn.alarmFiring then
 			PlaySound("igMainMenuQuit");
 			ClassicClock_TurnOffAlarm();
+		elseif arg1 == "RightButton" and optionsPage then
+			ClassicAPIOptionsKit:Open(optionsPage);
 		else
 			ClassicClock_Toggle();
 		end
 	end);
-	clockBtn:Show();
+	if Settings.showClockButton then clockBtn:Show(); else clockBtn:Hide(); end
 
 	-- C_Timer drives the clock once per second
 	C_Timer.NewTicker(1, function()
@@ -629,30 +773,26 @@ bootstrap:SetScript("OnEvent", function()
 		clockTicker:SetText(newText);
 		tmTicker:SetText(newText);
 
-		if clockBtn.checkAlarm and Settings.alarmEnabled then
-			ClassicClock_CheckAlarm();
+		if Settings.alarmEnabled then
+			if clockBtn.checkAlarm then
+				ClassicClock_CheckAlarm();
+			elseif _GetCurrentMinutes() ~= _GetAlarmMinutes() then
+				-- FireAlarm stops checking; re-arm once the alarm minute has
+				-- passed, so it fires again tomorrow but not twice in one minute.
+				ClassicClock_StartCheckingAlarm();
+			end
 		end
 
 		if clockBtn.showTooltip then
-			GameTooltip:SetOwner(clockBtn, "ANCHOR_LEFT");
-
-			if clockBtn.alarmFiring then
-				if gsub(Settings.alarmMessage, "%s", "") ~= "" then
-					GameTooltip:AddLine(Settings.alarmMessage,
-						HIGHLIGHT_FONT_COLOR.r, HIGHLIGHT_FONT_COLOR.g, HIGHLIGHT_FONT_COLOR.b, true);
-					GameTooltip:AddLine(" ");
-				end
-				GameTooltip:AddLine(CLASSICCLOCK_ALARM_TOOLTIP_TURN_OFF);
-			else
-				GameTime_UpdateTooltip();
-				GameTooltip:AddLine(" ");
-				GameTooltip:AddLine(GAMETIME_TOOLTIP_TOGGLE_CLOCK);
-			end
-			GameTooltip:Show();
+			UpdateClockTooltip();
 		end
 	end);
 
 	-- Apply settings to UI now that everything exists
 	if Settings.alarmEnabled then ClassicClock_StartCheckingAlarm(); end
 	ClassicClock_Update();
+
+	-- Last, and in a pcall: an options-page error must not stop the clock.
+	local ok, err = pcall(BuildOptions);
+	if not ok then geterrorhandler()(err); end
 end); -- VARIABLES_LOADED
