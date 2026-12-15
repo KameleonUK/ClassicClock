@@ -1,0 +1,14 @@
+## Interface: 11200
+## Title: Classic Clock |cffc8a2c8(Requires Classic API)|r
+## Notes: Clock, alarm and stopwatch backported from modern WoW. Settings: Game Menu > AddOn Options > Classic Clock.
+## Author: Blizzard & Heallios
+## Version: 1.1.0
+## Dependencies: !!!ClassicAPI
+## SavedVariables: ClassicClockSavedVars
+## SavedVariablesPerCharacter: ClassicClockStopWatchOptions
+
+classicapi_check.lua
+localization.lua
+libs\ClassicAPIOptionsKit\ClassicAPIOptionsKit.lua
+Stopwatch.lua
+ClassicClock.lua

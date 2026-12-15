@@ -1,10 +1,7 @@
 ## Interface: 11200
-## Title: Classic Clock
-## Notes: A backported clock and stopwatch addon from Modern WoW
-## Author: Blizzard
-## Dependencies: !!!ClassicAPI
-## SavedVariables: ClassicClockSavedVars
-## SavedVariablesPerCharacter: ClassicClockStopWatchOptions
-Localization.lua
-Stopwatch.lua
-ClassicClock.lua
+## Title: Classic Clock |cffc8a2c8(Requires Classic API)|r
+## Notes: Requires the ClassicAPI DLL. ClassicAPI loads ClassicClock_ClassicAPI.toc instead of this file; without it the addon does nothing.
+## Author: Blizzard & Heallios
+## Version: 1.1.0
+
+classicapi_required.lua
